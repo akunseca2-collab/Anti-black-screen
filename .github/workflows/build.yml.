@@ -1,0 +1,97 @@
+name: Build mod
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Tulis source
+        run: |
+          mkdir -p src/main/java/anti/blackscreen src/main/resources
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'antiblackscreen'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.7.4' }
+          version = '1.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.20.1'
+              mappings 'net.fabricmc:yarn:1.20.1+build.10:v2'
+              modImplementation 'net.fabricmc:fabric-loader:0.16.10'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.92.2+1.20.1'
+          }
+          java {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+          }
+          EOF
+          cat > src/main/java/anti/blackscreen/AntiBlackScreen.java <<'EOF'
+          package anti.blackscreen;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.screen.ingame.HandledScreen;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.text.Text;
+          import org.lwjgl.glfw.GLFW;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+
+          public class AntiBlackScreen implements ClientModInitializer {
+              private static final Logger LOG = LoggerFactory.getLogger("antiblackscreen");
+              private boolean wasDown;
+
+              @Override
+              public void onInitializeClient() {
+                  ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+              }
+
+              // Dibaca langsung dari keyboard, karena keybind biasa mati saat ada layar terbuka
+              private void tick(MinecraftClient client) {
+                  boolean down = InputUtil.isKeyPressed(client.getWindow().getHandle(), GLFW.GLFW_KEY_F8);
+                  if (down && !wasDown && client.player != null) {
+                      Screen screen = client.currentScreen;
+                      String name = screen == null ? "tidak ada" : screen.getClass().getName();
+                      LOG.info("Layar saat F8 ditekan: {}", name);
+                      if (screen instanceof HandledScreen<?>) {
+                          client.player.closeHandledScreen();
+                      } else if (screen != null) {
+                          client.setScreen(null);
+                      }
+                      client.player.sendMessage(Text.literal("[AntiBlackScreen] Layar: " + name), false);
+                  }
+                  wasDown = down;
+              }
+          }
+          EOF
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "antiblackscreen",
+            "version": "1.0.0",
+            "name": "Anti Black Screen",
+            "environment": "client",
+            "entrypoints": { "client": ["anti.blackscreen.AntiBlackScreen"] },
+            "depends": { "fabricloader": ">=0.15.0", "minecraft": "1.20.1", "java": ">=17", "fabric-api": "*" }
+          }
+          EOF
+      - name: Build
+        run: gradle build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AntiBlackScreen
+          path: build/libs/*.jar
